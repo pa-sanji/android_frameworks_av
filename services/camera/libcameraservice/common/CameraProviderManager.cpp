@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <chrono>
 #include "common/DepthPhotoProcessor.h"
+#include "common/CameraProviderExtension.h"
 #include "hidl/HidlProviderInfo.h"
 #include "aidl/AidlProviderInfo.h"
 #include <dlfcn.h>
@@ -1722,9 +1723,26 @@ status_t CameraProviderManager::ProviderInfo::DeviceInfo3::addDynamicDepthTags(
 status_t CameraProviderManager::ProviderInfo::DeviceInfo3::fixupTorchStrengthTags() {
     status_t res = OK;
     auto& c = mCameraCharacteristics;
+    if (supportsTorchStrengthControlExt()) {
+        int32_t defaultLevel = getTorchDefaultStrengthLevelExt();
+        res = c.update(ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL, &defaultLevel, 1);
+        if (res != OK) {
+            ALOGE("%s: Failed to update ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL: %s (%d)",
+                    __FUNCTION__, strerror(-res), res);
+            return res;
+        }
+        int32_t maximumLevel = getTorchMaxStrengthLevelExt();
+        res = c.update(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL, &maximumLevel, 1);
+        if (res != OK) {
+            ALOGE("%s: Failed to update ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL: %s (%d)",
+                    __FUNCTION__, strerror(-res), res);
+        }
+        return res;
+    }
     auto flashInfoStrengthDefaultLevelEntry = c.find(ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL);
     if (flashInfoStrengthDefaultLevelEntry.count == 0) {
-        int32_t flashInfoStrengthDefaultLevel = 1;
+        int32_t flashInfoStrengthDefaultLevel = supportsTorchStrengthControlExt()
+                ? getTorchDefaultStrengthLevelExt() : 1;
         res = c.update(ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL,
                 &flashInfoStrengthDefaultLevel, 1);
         if (res != OK) {
@@ -1735,7 +1753,8 @@ status_t CameraProviderManager::ProviderInfo::DeviceInfo3::fixupTorchStrengthTag
     }
     auto flashInfoStrengthMaximumLevelEntry = c.find(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL);
     if (flashInfoStrengthMaximumLevelEntry.count == 0) {
-        int32_t flashInfoStrengthMaximumLevel = 1;
+        int32_t flashInfoStrengthMaximumLevel = supportsTorchStrengthControlExt()
+                ? getTorchMaxStrengthLevelExt() : 1;
         res = c.update(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL,
                 &flashInfoStrengthMaximumLevel, 1);
         if (res != OK) {

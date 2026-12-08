@@ -15,6 +15,7 @@
  */
 #include "HidlProviderInfo.h"
 #include "common/HalConversionsTemplated.h"
+#include "common/CameraProviderExtension.h"
 #include "common/CameraProviderInfoTemplated.h"
 
 #include <com_android_internal_camera_flags.h>
@@ -841,12 +842,20 @@ status_t HidlProviderInfo::HidlDeviceInfo3::setTorchMode(bool enabled) {
 }
 
 status_t HidlProviderInfo::HidlDeviceInfo3::turnOnTorchWithStrengthLevel(
-        int32_t /*torchStrengthLevel*/) {
+        int32_t torchStrengthLevel) {
+    if (supportsTorchStrengthControlExt()) {
+        setTorchStrengthLevelExt(torchStrengthLevel, true);
+        return OK;
+    }
     ALOGE("%s HIDL does not support turning on torch with variable strength", __FUNCTION__);
     return INVALID_OPERATION;
 }
 
-status_t HidlProviderInfo::HidlDeviceInfo3::getTorchStrengthLevel(int32_t * /*torchStrength*/) {
+status_t HidlProviderInfo::HidlDeviceInfo3::getTorchStrengthLevel(int32_t *torchStrength) {
+    if (supportsTorchStrengthControlExt()) {
+        *torchStrength = getTorchStrengthLevelExt();
+        return OK;
+    }
     ALOGE("%s HIDL does not support variable torch strength level", __FUNCTION__);
     return INVALID_OPERATION;
 }

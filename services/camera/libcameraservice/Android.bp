@@ -237,6 +237,10 @@ cc_library {
         "frameworks/native/include/media/openmax",
     ],
 
+    whole_static_libs: [
+        "libcameraservice_extension.xiaomi_kona",
+    ],
+
     export_include_dirs: ["."],
 
     cflags: [
