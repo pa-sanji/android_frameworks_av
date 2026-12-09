@@ -582,6 +582,11 @@ status_t CameraProviderManager::getTorchStrengthLevel(const std::string &id,
     auto deviceInfo = findDeviceInfoLocked(id);
     if (deviceInfo == nullptr) return NAME_NOT_FOUND;
 
+    // Use the extension only for the camera that has a flash unit.
+    if (deviceInfo->hasFlashUnit() && supportsTorchStrengthControlExt()) {
+        *torchStrength = getTorchStrengthLevelExt();
+        return OK;
+    }
     return deviceInfo->getTorchStrengthLevel(torchStrength);
 }
 
@@ -592,6 +597,20 @@ status_t CameraProviderManager::turnOnTorchWithStrengthLevel(const std::string &
     auto deviceInfo = findDeviceInfoLocked(id);
     if (deviceInfo == nullptr) return NAME_NOT_FOUND;
 
+    // Use the extension only for the camera that has a flash unit.
+    if (deviceInfo->hasFlashUnit() && supportsTorchStrengthControlExt()) {
+        if (torchStrength <= 0 || torchStrength > getTorchMaxStrengthLevelExt()) {
+            ALOGE("%s: Invalid torch strength level %d", __FUNCTION__, torchStrength);
+            return BAD_VALUE;
+        }
+
+        // Keep the HAL torch state in sync so the framework receives the normal
+        // torch-mode callback, then program the strength through the extension.
+        deviceInfo->setTorchMode(torchStrength > 0);
+        setTorchStrengthLevelExt(torchStrength, true);
+        deviceInfo->mTorchStrengthLevel = torchStrength;
+        return OK;
+    }
     return deviceInfo->turnOnTorchWithStrengthLevel(torchStrength);
 }
 
@@ -600,7 +619,7 @@ bool CameraProviderManager::shouldSkipTorchStrengthUpdate(const std::string &id,
     std::lock_guard<std::mutex> lock(mInterfaceMutex);
 
     auto deviceInfo = findDeviceInfoLocked(id);
-    if (deviceInfo == nullptr) return NAME_NOT_FOUND;
+    if (deviceInfo == nullptr) return false;
 
     if (deviceInfo->mTorchStrengthLevel == torchStrength) {
         ALOGV("%s: Skipping torch strength level updates prev_level: %d, new_level: %d",
@@ -616,6 +635,9 @@ int32_t CameraProviderManager::getTorchDefaultStrengthLevel(const std::string &i
     auto deviceInfo = findDeviceInfoLocked(id);
     if (deviceInfo == nullptr) return NAME_NOT_FOUND;
 
+    if (deviceInfo->hasFlashUnit() && supportsTorchStrengthControlExt()) {
+        return getTorchDefaultStrengthLevelExt();
+    }
     return deviceInfo->mTorchDefaultStrengthLevel;
 }
 
@@ -680,7 +702,14 @@ status_t CameraProviderManager::setTorchMode(const std::string &id, bool enabled
     }
     saveRef(DeviceMode::TORCH, deviceInfo->mId, halCameraProvider);
 
-    return deviceInfo->setTorchMode(enabled);
+    res = deviceInfo->setTorchMode(enabled);
+    if (deviceInfo->hasFlashUnit() && supportsTorchStrengthControlExt()) {
+        // The extension owns the torch sysfs switch; release it when turning off.
+        int32_t defaultLevel = getTorchDefaultStrengthLevelExt();
+        setTorchStrengthLevelExt(defaultLevel, enabled);
+        deviceInfo->mTorchStrengthLevel = defaultLevel;
+    }
+    return res;
 }
 
 status_t CameraProviderManager::setUpVendorTags() {
@@ -1723,24 +1752,8 @@ status_t CameraProviderManager::ProviderInfo::DeviceInfo3::addDynamicDepthTags(
 status_t CameraProviderManager::ProviderInfo::DeviceInfo3::fixupTorchStrengthTags() {
     status_t res = OK;
     auto& c = mCameraCharacteristics;
-    if (supportsTorchStrengthControlExt()) {
-        int32_t defaultLevel = getTorchDefaultStrengthLevelExt();
-        res = c.update(ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL, &defaultLevel, 1);
-        if (res != OK) {
-            ALOGE("%s: Failed to update ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL: %s (%d)",
-                    __FUNCTION__, strerror(-res), res);
-            return res;
-        }
-        int32_t maximumLevel = getTorchMaxStrengthLevelExt();
-        res = c.update(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL, &maximumLevel, 1);
-        if (res != OK) {
-            ALOGE("%s: Failed to update ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL: %s (%d)",
-                    __FUNCTION__, strerror(-res), res);
-        }
-        return res;
-    }
     auto flashInfoStrengthDefaultLevelEntry = c.find(ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL);
-    if (flashInfoStrengthDefaultLevelEntry.count == 0) {
+    if (flashInfoStrengthDefaultLevelEntry.count == 0 || supportsTorchStrengthControlExt()) {
         int32_t flashInfoStrengthDefaultLevel = supportsTorchStrengthControlExt()
                 ? getTorchDefaultStrengthLevelExt() : 1;
         res = c.update(ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL,
@@ -1752,7 +1765,7 @@ status_t CameraProviderManager::ProviderInfo::DeviceInfo3::fixupTorchStrengthTag
         }
     }
     auto flashInfoStrengthMaximumLevelEntry = c.find(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL);
-    if (flashInfoStrengthMaximumLevelEntry.count == 0) {
+    if (flashInfoStrengthMaximumLevelEntry.count == 0 || supportsTorchStrengthControlExt()) {
         int32_t flashInfoStrengthMaximumLevel = supportsTorchStrengthControlExt()
                 ? getTorchMaxStrengthLevelExt() : 1;
         res = c.update(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL,
